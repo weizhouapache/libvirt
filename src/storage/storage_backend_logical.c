@@ -41,15 +41,74 @@
 VIR_LOG_INIT("storage.storage_backend_logical");
 
 
+/* Add a cached cluster flag to pool struct */
+typedef struct _LogicalPoolPrivate {
+    bool vg_clustered;
+    bool vg_clustered_valid;
+} LogicalPoolPrivate;
+
+/* Helper: detect if VG uses cluster lock (sanlock/dlm) */
+static bool
+virStorageBackendLogicalVGIsClusteredCached(LogicalPoolPrivate *priv,
+                                            const char *vgname)
+{
+    g_autoptr(virCommand) cmd = NULL;
+    g_autofree char *output = NULL;
+
+    if (priv->vg_clustered_valid)
+        return priv->vg_clustered;
+
+    cmd = virCommandNewArgList("vgs",
+                               "--noheadings",
+                               "--readonly",
+                               "-o", "locktype",
+                               vgname,
+                               NULL);
+    virCommandSetOutputBuffer(cmd, &output);
+
+    if (virCommandRun(cmd, NULL) < 0 || !output) {
+        priv->vg_clustered = false;
+        priv->vg_clustered_valid = true;
+        return false;
+    }
+
+    g_strstrip(output);
+    priv->vg_clustered = (STREQ(output, "sanlock") || STREQ(output, "dlm"));
+    priv->vg_clustered_valid = true;
+    return priv->vg_clustered;
+}
+
+/* LV activation flag for VM disks */
+static const char *
+virStorageBackendLogicalGetLVActivateFlag(LogicalPoolPrivate *priv,
+                                          const char *vgname)
+{
+    if (virStorageBackendLogicalVGIsClusteredCached(priv, vgname))
+        return "-aey";   /* exclusive activation for VM disks */
+    else
+        return "-ay";    /* default for non-clustered VGs */
+}
+
 static int
 virStorageBackendLogicalSetActive(virStoragePoolObj *pool,
                                   bool on)
 {
     virStoragePoolDef *def = virStoragePoolObjGetDef(pool);
     g_autoptr(virCommand) cmd = NULL;
+    LogicalPoolPrivate priv = { 0 };
+    const char *activateFlag;
     int ret;
 
-    cmd = virStorageBackendLogicalChangeCmd(VGCHANGE, def, on);
+    if (on) {
+        if (virStorageBackendLogicalVGIsClusteredCached(&priv, def->source.name))
+            activateFlag = "-asy";
+        else
+            activateFlag = "-aly";
+    } else {
+        activateFlag = "-aln";
+    }
+
+    cmd = virCommandNewArgList(VGCHANGE, activateFlag, def->source.name, NULL);
 
     virObjectUnlock(pool);
     ret = virCommandRun(cmd, NULL);
@@ -860,7 +919,10 @@ virStorageBackendLogicalCreateVol(virStoragePoolObj *pool,
                                   virStorageVolDef *vol)
 {
     virStoragePoolDef *def = virStoragePoolObjGetDef(pool);
+    g_autoptr(virCommand) lvchange_cmd = NULL;
     virErrorPtr err;
+    LogicalPoolPrivate priv = { 0 };
+    const char *lvActivateFlag;
     struct stat sb;
     VIR_AUTOCLOSE fd = -1;
 
@@ -871,6 +933,14 @@ virStorageBackendLogicalCreateVol(virStoragePoolObj *pool,
 
     if (virStorageBackendLogicalLVCreate(vol, def) < 0)
         return -1;
+
+    lvActivateFlag = virStorageBackendLogicalGetLVActivateFlag(&priv, def->source.name);
+    lvchange_cmd = virCommandNewArgList(LVCHANGE,
+                                        lvActivateFlag,
+                                        vol->target.path,
+                                        NULL);
+    if (virCommandRun(lvchange_cmd, NULL) < 0)
+        goto error;
 
     if (vol->target.encryption &&
         virStorageBackendCreateVolUsingQemuImg(pool, vol, NULL, 0) < 0)
