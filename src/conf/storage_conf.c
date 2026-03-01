@@ -170,6 +170,12 @@ static virStoragePoolTypeInfo poolTypeInfo[] = {
          .formatFromString = virStoragePoolFormatLogicalTypeFromString,
          .formatToString = virStoragePoolFormatLogicalTypeToString,
      },
+     .volOptions = {
+         .defaultFormat = VIR_STORAGE_FILE_RAW,
+         .lastFormat = VIR_STORAGE_FILE_LAST,
+         .formatFromString = virStorageVolumeFormatFromString,
+         .formatToString = virStorageFileFormatTypeToString,
+     },
     },
     {.poolType = VIR_STORAGE_POOL_DIR,
      .volOptions = {

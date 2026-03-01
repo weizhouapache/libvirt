@@ -942,7 +942,9 @@ virStorageBackendLogicalCreateVol(virStoragePoolObj *pool,
     if (virCommandRun(lvchange_cmd, NULL) < 0)
         goto error;
 
-    if (vol->target.encryption &&
+    if ((vol->target.encryption ||
+         (vol->target.format != VIR_STORAGE_FILE_NONE &&
+          vol->target.format != VIR_STORAGE_FILE_RAW)) &&
         virStorageBackendCreateVolUsingQemuImg(pool, vol, NULL, 0) < 0)
         goto error;
 

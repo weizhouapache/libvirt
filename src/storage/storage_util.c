@@ -1023,7 +1023,8 @@ virStorageBackendCreateQemuImgSetInfo(virStoragePoolObj *pool,
                                       struct _virStorageBackendQemuImgInfo *info)
 {
     /* Treat output block devices as 'raw' format */
-    if (vol->type == VIR_STORAGE_VOL_BLOCK)
+    if (vol->type == VIR_STORAGE_VOL_BLOCK &&
+        info->format == VIR_STORAGE_FILE_NONE)
         info->format = VIR_STORAGE_FILE_RAW;
 
     if (info->format == VIR_STORAGE_FILE_ISO)
